@@ -1,0 +1,95 @@
+# RBAC — Role Based Access Control
+# Least-privilege roles for homelab namespace isolation
+
+---
+# Viewer Role — read-only access across all namespaces
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: homelab-viewer
+  labels:
+    app.kubernetes.io/managed-by: homelab
+rules:
+  - apiGroups: [""]
+    resources: ["pods", "services", "endpoints", "namespaces", "nodes", "persistentvolumes", "persistentvolumeclaims"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["apps"]
+    resources: ["deployments", "replicasets", "statefulsets", "daemonsets"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["metrics.k8s.io"]
+    resources: ["pods", "nodes"]
+    verbs: ["get", "list"]
+---
+# Developer Role — deploy access to apps namespace only
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: homelab-developer
+  namespace: apps
+  labels:
+    app.kubernetes.io/managed-by: homelab
+rules:
+  - apiGroups: [""]
+    resources: ["pods", "services", "configmaps", "persistentvolumeclaims"]
+    verbs: ["get", "list", "watch", "create", "update", "patch"]
+  - apiGroups: ["apps"]
+    resources: ["deployments", "replicasets"]
+    verbs: ["get", "list", "watch", "create", "update", "patch"]
+  - apiGroups: [""]
+    resources: ["pods/log", "pods/exec"]
+    verbs: ["get", "list"]
+---
+# Admin Role — full access (break-glass)
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: homelab-admin
+  labels:
+    app.kubernetes.io/managed-by: homelab
+rules:
+  - apiGroups: ["*"]
+    resources: ["*"]
+    verbs: ["*"]
+---
+# Service Account for ArgoCD deployments
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: argocd-deploy
+  namespace: apps
+  labels:
+    app.kubernetes.io/managed-by: argocd
+---
+# Bind developer role to argocd service account
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: argocd-developer-binding
+  namespace: apps
+subjects:
+  - kind: ServiceAccount
+    name: argocd-deploy
+    namespace: apps
+roleRef:
+  kind: Role
+  name: homelab-developer
+  apiGroup: rbac.authorization.k8s.io
+---
+# Namespace isolation — network policy blocks cross-namespace traffic
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-ingress
+  namespace: apps
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ingress-nginx
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
